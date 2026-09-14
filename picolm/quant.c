@@ -440,6 +440,41 @@ float vec_dot_q4_K_f32(const void *src, const float *x, int n) {
             float sum_x1  = vaddvq_f32_compat(sum_x1_v);
             float sum_qx2 = vaddvq_f32_compat(sum_qx2_v);
             float sum_x2  = vaddvq_f32_compat(sum_x2_v);
+
+#elif defined(PICOLM_AVX2)
+            __m256 sum_qx1_v = _mm256_setzero_ps();
+            __m256 sum_x1_v  = _mm256_setzero_ps();
+            __m256 sum_qx2_v = _mm256_setzero_ps();
+            __m256 sum_x2_v  = _mm256_setzero_ps();
+
+            for (int l = 0; l < 32; l += 8) {
+                /* Load 8 packed bytes and widen them to 8 x int32. */
+                __m128i qbytes = _mm_loadl_epi64((const __m128i *)(q + l));
+                __m256i q32 = _mm256_cvtepu8_epi32(qbytes);
+                __m256i q_lo = _mm256_and_si256(q32, _mm256_set1_epi32(0x0F));
+                __m256i q_hi = _mm256_srli_epi32(q32, 4);
+
+                __m256 qf_lo = _mm256_cvtepi32_ps(q_lo);
+                __m256 qf_hi = _mm256_cvtepi32_ps(q_hi);
+                __m256 x_lo = _mm256_loadu_ps(xp + l);
+                __m256 x_hi = _mm256_loadu_ps(xp + l + 32);
+
+                sum_qx1_v = _mm256_fmadd_ps(qf_lo, x_lo, sum_qx1_v);
+                sum_x1_v  = _mm256_add_ps(sum_x1_v, x_lo);
+                sum_qx2_v = _mm256_fmadd_ps(qf_hi, x_hi, sum_qx2_v);
+                sum_x2_v  = _mm256_add_ps(sum_x2_v, x_hi);
+            }
+
+            /* Add the 128-bit halves, then reduce the four remaining lanes. */
+            float sum_qx1 = hsum_sse(_mm_add_ps(_mm256_castps256_ps128(sum_qx1_v),
+                                                _mm256_extractf128_ps(sum_qx1_v, 1)));
+            float sum_x1  = hsum_sse(_mm_add_ps(_mm256_castps256_ps128(sum_x1_v),
+                                                _mm256_extractf128_ps(sum_x1_v, 1)));
+            float sum_qx2 = hsum_sse(_mm_add_ps(_mm256_castps256_ps128(sum_qx2_v),
+                                                _mm256_extractf128_ps(sum_qx2_v, 1)));
+            float sum_x2  = hsum_sse(_mm_add_ps(_mm256_castps256_ps128(sum_x2_v),
+                                                _mm256_extractf128_ps(sum_x2_v, 1)));
+
 #else
             float sum_qx1 = 0.0f, sum_x1 = 0.0f;
             float sum_qx2 = 0.0f, sum_x2 = 0.0f;
@@ -485,6 +520,57 @@ float vec_dot_q6_K_f32(const void *src, const float *x, int n) {
             const uint8_t *qh_c = qh + chunk * 32;
             const float *xp_c = xp + chunk * 128;
 
+#if defined(PICOLM_AVX2)
+            const __m256i mask4 = _mm256_set1_epi32(0xF);
+            const __m256i mask2 = _mm256_set1_epi32(3);
+            const __m256i bias = _mm256_set1_epi32(32);
+
+            for (int half = 0; half < 2; half++) {
+                __m256 acc1 = _mm256_setzero_ps();
+                __m256 acc2 = _mm256_setzero_ps();
+                __m256 acc3 = _mm256_setzero_ps();
+                __m256 acc4 = _mm256_setzero_ps();
+
+                for (int l = half * 16; l < half * 16 + 16; l += 8) {
+                    /* Load packed Q6 data, widening eight bytes to int32. */
+                    __m256i lo1 = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i *)(ql_c + l)));
+                    __m256i lo2 = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i *)(ql_c + l + 32)));
+                    __m256i hi = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i *)(qh_c + l)));
+
+                    /* Reconstruct low/high bits and subtract 32. */
+                    __m256i q1 = _mm256_sub_epi32(_mm256_or_si256(
+                        _mm256_and_si256(lo1, mask4),
+                        _mm256_slli_epi32(_mm256_and_si256(hi, mask2), 4)), bias);
+                    __m256i q2 = _mm256_sub_epi32(_mm256_or_si256(
+                        _mm256_and_si256(lo2, mask4),
+                        _mm256_slli_epi32(_mm256_and_si256(_mm256_srli_epi32(hi, 2), mask2), 4)), bias);
+                    __m256i q3 = _mm256_sub_epi32(_mm256_or_si256(
+                        _mm256_srli_epi32(lo1, 4),
+                        _mm256_slli_epi32(_mm256_and_si256(_mm256_srli_epi32(hi, 4), mask2), 4)), bias);
+                    __m256i q4 = _mm256_sub_epi32(_mm256_or_si256(
+                        _mm256_srli_epi32(lo2, 4),
+                        _mm256_slli_epi32(_mm256_and_si256(_mm256_srli_epi32(hi, 6), mask2), 4)), bias);
+
+                    /* Convert to FP32. */
+                    __m256 qf1 = _mm256_cvtepi32_ps(q1);
+                    __m256 qf2 = _mm256_cvtepi32_ps(q2);
+                    __m256 qf3 = _mm256_cvtepi32_ps(q3);
+                    __m256 qf4 = _mm256_cvtepi32_ps(q4);
+
+                    /* Accumulate dot products for four scale groups. */
+                    acc1 = _mm256_fmadd_ps(qf1, _mm256_loadu_ps(xp_c + l), acc1);
+                    acc2 = _mm256_fmadd_ps(qf2, _mm256_loadu_ps(xp_c + l + 32), acc2);
+                    acc3 = _mm256_fmadd_ps(qf3, _mm256_loadu_ps(xp_c + l + 64), acc3);
+                    acc4 = _mm256_fmadd_ps(qf4, _mm256_loadu_ps(xp_c + l + 96), acc4);
+                }
+
+                /* Reduce each group to a scalar sum. */
+                sums[is + half] = hsum_sse(_mm_add_ps(_mm256_castps256_ps128(acc1), _mm256_extractf128_ps(acc1, 1)));
+                sums[is + half + 2] = hsum_sse(_mm_add_ps(_mm256_castps256_ps128(acc2), _mm256_extractf128_ps(acc2, 1)));
+                sums[is + half + 4] = hsum_sse(_mm_add_ps(_mm256_castps256_ps128(acc3), _mm256_extractf128_ps(acc3, 1)));
+                sums[is + half + 6] = hsum_sse(_mm_add_ps(_mm256_castps256_ps128(acc4), _mm256_extractf128_ps(acc4, 1)));
+            }
+#else
             for (int l = 0; l < 16; l++) {
                 int q1 = (int)((ql_c[l]      & 0xF) | (((qh_c[l] >> 0) & 3) << 4)) - 32;
                 int q2 = (int)((ql_c[l + 32] & 0xF) | (((qh_c[l] >> 2) & 3) << 4)) - 32;
@@ -505,6 +591,7 @@ float vec_dot_q6_K_f32(const void *src, const float *x, int n) {
                 sums[is + 5] += (float)q3 * xp_c[l + 64];
                 sums[is + 7] += (float)q4 * xp_c[l + 96];
             }
+#endif
         }
 
         for (int j = 0; j < 16; j++) {
