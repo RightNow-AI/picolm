@@ -5,6 +5,9 @@
 #include <stddef.h>
 
 /* ---- SIMD detection ---- */
+#if defined(__AVX2__) && defined(__FMA__)
+#define PICOLM_AVX2 1
+#endif
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #define PICOLM_NEON 1
 #include <arm_neon.h>
