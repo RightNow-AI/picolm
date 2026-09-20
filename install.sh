@@ -32,21 +32,19 @@ warn()  { echo -e "${YELLOW}[!]${NC} $*"; }
 error() { echo -e "${RED}[x]${NC} $*"; exit 1; }
 
 # ---- Helpers ----
-fetch_picolm_src() {
+fetch_picolm_src() (
   # Fetches picolm/ sources into "$INSTALL_DIR/src" when the script is not run from a repo checkout.
   # Prefers git if available; falls back to downloading a tarball via curl + tar.
   local tmp
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' RETURN
+  tmp="$(mktemp -d)" || return 1
+  trap 'rm -rf "$tmp"' EXIT
 
   info "Fetching PicoLM source (${PICOLM_REPO}@${PICOLM_REF})..."
 
   if command -v git >/dev/null 2>&1; then
     if git clone --depth=1 --branch "$PICOLM_REF" "https://github.com/${PICOLM_REPO}.git" "$tmp/repo" >/dev/null 2>&1; then
-      cp "$tmp/repo"/picolm/*.c "$INSTALL_DIR/src/" 2>/dev/null || true
-      cp "$tmp/repo"/picolm/*.h "$INSTALL_DIR/src/" 2>/dev/null || true
-      cp "$tmp/repo"/picolm/Makefile "$INSTALL_DIR/src/" 2>/dev/null || true
-      return 0
+      cp "$tmp/repo"/picolm/*.c "$tmp/repo"/picolm/*.h "$tmp/repo"/picolm/Makefile "$INSTALL_DIR/src/"
+      return $?
     fi
     warn "git clone failed, falling back to tarball download..."
   fi
@@ -56,19 +54,10 @@ fetch_picolm_src() {
   if ! curl -fsSL "$tar_url" -o "$tmp/src.tgz"; then
     return 1
   fi
-  tar -xzf "$tmp/src.tgz" -C "$tmp" >/dev/null 2>&1 || return 1
-
-  # Find extracted folder (name can vary: picolm-main, picolm-${ref}, etc.)
-  local extracted
-  extracted="$(find "$tmp" -maxdepth 1 -type d -name 'picolm-*' -o -name 'picolm' | head -n 1)"
-  if [ -z "${extracted:-}" ] || [ ! -d "$extracted/picolm" ]; then
-    return 1
-  fi
-
-  cp "$extracted"/picolm/*.c "$INSTALL_DIR/src/" 2>/dev/null || true
-  cp "$extracted"/picolm/*.h "$INSTALL_DIR/src/" 2>/dev/null || true
-  cp "$extracted"/picolm/Makefile "$INSTALL_DIR/src/" 2>/dev/null || true
-}
+  mkdir -p "$tmp/repo" || return 1
+  tar -xzf "$tmp/src.tgz" -C "$tmp/repo" --strip-components=1 || return 1
+  cp "$tmp/repo"/picolm/*.c "$tmp/repo"/picolm/*.h "$tmp/repo"/picolm/Makefile "$INSTALL_DIR/src/"
+)
 
 # ---- Detect platform ----
 ARCH=$(uname -m)
