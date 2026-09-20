@@ -330,14 +330,20 @@ static int parse_gguf(model_t *m, int max_seq_len) {
     }
 
     /* ---- Validate and default required config ---- */
-    if (cfg->n_embd <= 0 || cfg->n_heads <= 0 || cfg->n_layers <= 0) {
-        fprintf(stderr, "Invalid model config in GGUF metadata (n_embd=%d n_heads=%d n_layers=%d)\n",
-                cfg->n_embd, cfg->n_heads, cfg->n_layers);
+    if (cfg->n_embd <= 0 || cfg->n_ffn <= 0 || cfg->n_heads <= 0 ||
+        cfg->n_layers <= 0 || cfg->n_layers > MAX_LAYERS) {
+        fprintf(stderr, "Invalid model config in GGUF metadata (n_embd=%d n_ffn=%d n_heads=%d n_layers=%d)\n",
+                cfg->n_embd, cfg->n_ffn, cfg->n_heads, cfg->n_layers);
         return -1;
     }
     if (cfg->n_kv_heads <= 0) {
         /* Some GGUFs omit head_count_kv; default to MHA. */
         cfg->n_kv_heads = cfg->n_heads;
+    }
+    if (cfg->n_heads % cfg->n_kv_heads != 0) {
+        fprintf(stderr, "Invalid KV head configuration: n_heads=%d not divisible by n_kv_heads=%d\n",
+                cfg->n_heads, cfg->n_kv_heads);
+        return -1;
     }
     if (cfg->max_seq_len <= 0) cfg->max_seq_len = 2048;
     if (cfg->alignment <= 0) cfg->alignment = 32;
@@ -687,7 +693,8 @@ float *model_forward(model_t *m, int token, int pos) {
 
             float max_score = -1e30f;
             float sum_exp = 0.0f;
-            float acc[256];
+            /* Q, K, and V are already computed, so the output is free for accumulation. */
+            float *acc = xbh;
             memset(acc, 0, (size_t)head_dim * sizeof(float));
 
             for (int t = 0; t <= pos; t++) {
