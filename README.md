@@ -109,6 +109,8 @@ cd ../picoclaw && make deps && make build
 }
 ```
 
+**Note:** PicoClaw does not include a `picolm` provider. The provider in this config comes from [sipeed/picoclaw#499](https://github.com/sipeed/picoclaw/pull/499), which closed without a merge. With this config, `picoclaw agent` from PicoClaw v0.3.1 stops with `error loading config: config.json contains unknown field(s): providers`. The one-line installer writes a config with the same `picolm` provider.
+
 ```bash
 # 5. Chat — fully offline!
 picoclaw agent -m "What is photosynthesis?"
