@@ -193,13 +193,6 @@ int main(int argc, char **argv) {
     }
 
     for (; pos < total_steps; pos++) {
-        /* Determine which token to feed */
-        if (pos < start_pos) {
-            /* This shouldn't happen given our start logic, but safety */
-            token = prompt_tokens[pos];
-            continue;
-        }
-
         /* Forward pass */
         float *logits = model_forward(&model, token, pos);
 
