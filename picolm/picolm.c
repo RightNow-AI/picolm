@@ -187,7 +187,8 @@ int main(int argc, char **argv) {
 
     int token = prompt_tokens[start_pos > 0 ? start_pos - 1 : 0];
     int pos = start_pos > 0 ? start_pos - 1 : 0;
-    int total_steps = n_prompt + max_tokens;
+    /* The last prompt position gives the first generated token */
+    int total_steps = n_prompt - 1 + max_tokens;
     if (total_steps > model.config.max_seq_len) {
         total_steps = model.config.max_seq_len;
     }
