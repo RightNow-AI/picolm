@@ -290,6 +290,10 @@ static int parse_gguf(model_t *m, int max_seq_len) {
     if (max_seq_len > 0 && max_seq_len < cfg->max_seq_len) {
         cfg->max_seq_len = max_seq_len;
     }
+    /* GGUF: no head_count_kv key means no GQA (one KV head per query head) */
+    if (cfg->n_kv_heads == 0) {
+        cfg->n_kv_heads = cfg->n_heads;
+    }
     cfg->head_dim = cfg->n_embd / cfg->n_heads;
 
     /* Parse tensor info entries */
